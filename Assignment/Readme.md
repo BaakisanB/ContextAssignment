@@ -331,6 +331,136 @@ python cli.py show-context
 └─────────────────────────────────────────────────────────┘
 ```
 
+## Thinking Agent (Design Idea)
+
+Here are diagrams of the **Thinking Agent**.
+
+---
+
+## 1) Component / Container view (C4-ish)
+
+![](/Users/baaki/Documents/Project/AI/Assignment/Component.png)
+
+**What it shows (at a glance):**
+
+* A scheduled trigger runs the agent hourly.
+* The agent has four cohesive parts: **Collector → Analyzer → Reasoner → Writer**.
+* Reads from the existing data (cards, envelopes, context); writes to **suggestions** and **analytics_runs**; logs LLM calls in **model_runs** using DB-stored **prompts**.
+
+---
+
+## 2) Dataflow / Pipeline DAG
+
+
+**Why this helps:**
+
+* Makes the transformation explicit: DB snapshot → cheap heuristics → **small JSON** to LLM → ranked suggestions → persisted artifacts.
+* Ensures the LLM sees **only what matters** (top-K), keeping costs low and outputs stable.
+
+---
+
+## 3) Sequence (per run)
+
+**Key behaviors:**
+
+* Every run is **auditable**: start/end times and summary in `analytics_runs`, prompt/version + raw I/O in `model_runs`.
+* Suggestions are **first-class records** I can show, accept, or ignore later.
+
+---
+
+## 4) Logical Data Model (ER / Class diagram)
+
+
+classDiagram
+  class envelopes {
+    int id
+    string name
+    string kind  // project|company|person|theme|other
+    string description
+    datetime created_at
+    datetime updated_at
+  }
+
+  class cards {
+    int id
+    string type        // Task|Reminder|Idea
+    string description
+    string date        // ISO or null
+    string assignee
+    string context_keywords
+    int envelope_id
+    int raw_note_id
+    datetime created_at
+  }
+
+  class suggestions {
+    int id
+    int envelope_id
+    int card_id
+    string kind        // NEXT_STEP|CONFLICT|DORMANT_NUDGE|THEME_FOCUS|ORGANIZATION
+    string title
+    string details
+    float priority     // 0.0–1.0
+    string proposed_action_json
+    string rationale
+    datetime created_at
+    datetime resolved_at
+  }
+
+  class analytics_runs {
+    int id
+    datetime started_at
+    datetime finished_at
+    string status      // success|failed
+    string summary
+  }
+
+  class prompts {
+    int id
+    string name
+    string purpose
+    string template
+    string variables_json
+    int version
+    bool is_active
+  }
+
+  class model_runs {
+    int id
+    int prompt_id
+    string inputs_json
+    string outputs_json
+    int tokens_input
+    int tokens_output
+    float cost_estimate
+    datetime created_at
+  }
+
+  envelopes <|-- cards : 1..* contains
+  envelopes <|-- suggestions : 0..* scoped_to
+  cards <|-- suggestions : 0..* related_to
+  prompts <|-- model_runs : 1..* uses
+  analytics_runs --> suggestions : 1..* summarizes
+  analytics_runs --> model_runs : 1..* summarizes
+
+
+**Takeaways:**
+
+* New tables are minimal and **non-intrusive**: they reference existing `envelopes`/`cards` but don’t change them.
+* We can build UI directly on `suggestions` (filter by `kind`, `priority`, `envelope_id`) and track acceptance via `resolved_at`.
+
+---
+
+
+## How to read these together
+
+* **Diagram 1** (components) tells you **what** runs.
+* **Diagram 2** (DAG) shows **how data flows** through a run.
+* **Diagram 3** (sequence) shows **who talks to whom** and in what order.
+* **Diagram 4** (ER) shows **where results live** and how they relate to the rest of your DB.
+
+
+
 ## Contributing
 
 1. Fork the repository
@@ -355,3 +485,4 @@ For issues and questions:
 - DeepSeek for affordable LLM API
 - SQLAlchemy for robust ORM
 - Rich/Typer for excellent CLI experience
+
