@@ -339,7 +339,8 @@ Here are diagrams of the **Thinking Agent**.
 
 ## 1) Component / Container view (C4-ish)
 
-![](/Users/baaki/Documents/Project/AI/Assignment/Component.png)
+
+![img.png](img.png)
 
 **What it shows (at a glance):**
 
