@@ -182,4 +182,176 @@ python cli.py show-context
 
 ### 4. Envelope Classification
 
-**H
+**Heuristic Path** (fast):
+- Compute TF-IDF vectors for card text and all envelope names/descriptions
+- Calculate cosine similarity
+- If best match ≥ 0.62 threshold → use that envelope
+
+**LLM Fallback** (when heuristic fails):
+- **Prompt**: `envelope_matching`
+- **Input**: Candidate envelopes + card details
+- **Output**: Match existing or create new envelope
+- Only creates new envelope if confidence > 0.6
+
+### 5. Context Refinement
+- Extract assignee → update `user_context_people`
+- Link envelope to context entities via `entity_links`
+- Track keyword frequency → promote to themes (≥3 mentions)
+- Update confidence scores: `min(0.5 + frequency * 0.1, 1.0)`
+- Merge similar entities using Jaro-Winkler similarity
+
+### 6. Logging
+- Every LLM call logged to `model_runs` table
+- Token usage and cost estimation tracked
+- Prompt versioning maintained in `prompts` table
+
+## Prompt Engineering
+
+### Card Extraction Prompt
+**Purpose**: Transform raw note into structured JSON
+
+**Key Instructions**:
+- Strict JSON output (no markdown)
+- Imperative form for Tasks ("Call Sarah")
+- Neutral form for Reminders/Ideas
+- Convert relative dates to ISO format
+- Extract 3-8 stemmed keywords
+- Suggest envelope with confidence score
+
+**Variables**: `note_text`, `now_iso`
+
+### Envelope Matching Prompt
+**Purpose**: Match card to best existing envelope or suggest new one
+
+**Key Instructions**:
+- Consider semantic overlap >70% for match
+- Account for topic, keywords, assignee, temporal proximity
+- Create new only if confidence <60%
+- Provide rationale for decision
+
+**Variables**: `envelopes_context`, `card_type`, `card_description`, `card_keywords`, `card_date`, `card_assignee`
+
+### Context Refinement Prompt
+**Purpose**: Update user context based on new information
+
+**Key Instructions**:
+- Extract new entities (projects, companies, people, themes)
+- Suggest entity merges (e.g., "Sarah" → "Sarah Johnson")
+- Adjust confidence scores
+- Identify recurring keyword patterns
+
+**Variables**: `projects_list`, `companies_list`, `people_list`, `themes_list`, `card_*` fields
+
+## Performance Optimizations
+
+1. **Minimize LLM Calls**:
+   - Heuristic date parsing before LLM
+   - TF-IDF similarity before envelope matching
+   - Entity resolution using string similarity first
+   - Context refinement only when confidence is low
+
+2. **Token Efficiency**:
+   - Concise prompts with clear structure
+   - Limit context lists to top 20 items
+   - JSON-only outputs (no verbose explanations)
+
+3. **Caching Strategy**:
+   - SQLite indexes on frequently queried columns
+   - Reuse TF-IDF vectorizer when possible
+   - Prompt templates stored in DB (loaded once)
+
+
+## Troubleshooting
+
+### Issue: "DEEPSEEK_API_KEY not found"
+**Solution**: Ensure `.env` file exists with valid API key
+
+### Issue: Card extraction returns invalid JSON
+**Solution**: 
+- Check DeepSeek API status
+- Review `model_runs` table for error patterns
+- Ensure prompt templates are properly seeded
+
+### Issue: No envelope assigned
+**Solution**: 
+- First few notes won't have envelopes (normal)
+- Lower `ENVELOPE_SIMILARITY_THRESHOLD` if too conservative
+- Check envelope creation confidence threshold
+
+### Issue: Duplicate entities in context
+**Solution**:
+- Adjust Jaro-Winkler threshold (currently 0.90)
+- Manually merge via database:
+  ```sql
+  UPDATE cards SET assignee = 'Sarah Johnson' WHERE assignee = 'Sarah';
+  DELETE FROM user_context_people WHERE name = 'Sarah';
+  ```
+
+
+## Architecture Diagram
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                     CLI Interface                        │
+│                    (Typer + Rich)                        │
+└───────────────────────┬─────────────────────────────────┘
+                        │
+                        ▼
+┌─────────────────────────────────────────────────────────┐
+│              Ingestion Pipeline (LangChain)              │
+│                                                           │
+│  ┌──────────────┐      ┌──────────────┐                 │
+│  │ Text Cleanup │──────▶│ Date Parser  │                 │
+│  └──────────────┘      └──────┬───────┘                 │
+│                                │                          │
+│                                ▼                          │
+│                    ┌──────────────────┐                  │
+│                    │  Card Extractor  │                  │
+│                    │  (DeepSeek LLM)  │                  │
+│                    └────────┬─────────┘                  │
+│                             │                             │
+│                             ▼                             │
+│              ┌──────────────────────────┐                │
+│              │ Envelope Classifier      │                │
+│              │ (TF-IDF → LLM fallback)  │                │
+│              └──────────┬───────────────┘                │
+│                         │                                 │
+│                         ▼                                 │
+│              ┌──────────────────┐                        │
+│              │ Context Refiner  │                        │
+│              └──────────┬───────┘                        │
+└──────────────────────────┼─────────────────────────────┘
+                           │
+                           ▼
+┌─────────────────────────────────────────────────────────┐
+│                  SQLite Database                         │
+│                                                           │
+│  Cards  │  Envelopes  │  Context Tables  │  Prompts     │
+│  Model Runs  │  Entity Links  │  Raw Notes              │
+└─────────────────────────────────────────────────────────┘
+```
+
+## Contributing
+
+1. Fork the repository
+2. Create feature branch (`git checkout -b feature/amazing-feature`)
+3. Commit changes (`git commit -m 'Add amazing feature'`)
+4. Push to branch (`git push origin feature/amazing-feature`)
+5. Open Pull Request
+
+## License
+
+MIT License - See LICENSE file for details
+
+## Support
+
+For issues and questions:
+- GitHub Issues: [repository-url]/issues
+- Documentation: [repository-url]/wiki
+
+## Acknowledgments
+
+- LangChain for agent framework
+- DeepSeek for affordable LLM API
+- SQLAlchemy for robust ORM
+- Rich/Typer for excellent CLI experience
